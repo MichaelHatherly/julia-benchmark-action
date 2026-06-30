@@ -19,7 +19,8 @@ benchmark scripts and suite, which it also runs locally.
 - **Dashboard**: a static page at `https://<owner>.github.io/<repo>/benchmarks/`
   that fetches the stored JSON and charts each benchmark over time. It reads its
   repo slug and title from a `config.json` the publish step writes, so the page
-  carries no per-repo values.
+  carries no per-repo values. When the suite includes a `calibration` benchmark, the
+  time charts scale each run by it to cancel runner-speed drift between days.
 
 ## Use it
 
@@ -81,6 +82,19 @@ document with this shape (the dashboard and `compare.jl` read it):
 
 Nested `BenchmarkGroup`s flatten to slash-joined keys (`parse/julia`), which become
 the dashboard's benchmark names.
+
+### Calibration (optional)
+
+A shared runner has no performance isolation, so the same code can clock 20% slower
+on a busy day. Add a `calibration` benchmark to `SUITE`: a fixed, allocation-free
+compute kernel of a pinned size that does identical work every run. Its wall-clock is
+a direct read of runner speed.
+
+The dashboard divides it out of the time charts, and `compare.jl` can normalize a PR's
+base-vs-head times against it. The verdict still rests on allocations and memory, which
+are deterministic; calibration only de-noises the time signal. Pin the kernel's size
+forever, since changing it rebases every stored result against a different clock. The
+key is excluded from the benchmark picker.
 
 ## Inputs
 
