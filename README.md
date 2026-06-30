@@ -1,12 +1,12 @@
 # julia-benchmark-action
 
-Shared CI for Julia package benchmarks. A reusable workflow runs a
+Shared CI for Julia package benchmarks. A reusable workflow runs a repo's
 [BenchmarkTools](https://github.com/JuliaCI/BenchmarkTools.jl) suite on every push
 and pull request, compares a PR against its base on the same runner, and publishes
 a trend dashboard to GitHub Pages.
 
-One copy of the runner, comparison, and dashboard lives here. A consuming repo
-provides only its suite.
+The workflow and the dashboard live here once. Each consuming repo keeps its own
+benchmark scripts and suite, which it also runs locally.
 
 ## What it does
 
@@ -17,7 +17,9 @@ provides only its suite.
   runner, to neutralise hardware variance), writes a Markdown comparison to the job
   summary, and posts a single link comment on the PR.
 - **Dashboard**: a static page at `https://<owner>.github.io/<repo>/benchmarks/`
-  that fetches the stored JSON and charts each benchmark over time.
+  that fetches the stored JSON and charts each benchmark over time. It reads its
+  repo slug and title from a `config.json` the publish step writes, so the page
+  carries no per-repo values.
 
 ## Use it
 
@@ -40,24 +42,45 @@ jobs:
       pull-requests: write
 ```
 
-Then add a benchmark project to your repo at `benchmark/`:
+The dashboard publishes to GitHub Pages from the `gh-pages` branch. Enable Pages
+for that branch once in repository settings.
+
+## What your repo provides
+
+A benchmark project at `benchmark/` (override the path with the `project` input):
 
 - `benchmark/Project.toml` — depends on `BenchmarkTools`, `JSON`, and your package.
 - `benchmark/benchmarks.jl` — defines `const SUITE = BenchmarkTools.BenchmarkGroup()`
   and populates it.
+- `benchmark/run.jl` — runs `SUITE` and writes the result JSON. Invoked both in CI
+  and locally (`julia --project=benchmark benchmark/run.jl out.json`).
+- `benchmark/compare.jl` — defines
+  `compare_and_report(baseline_json, current_json, output_md)`.
 
-A minimal suite:
+The CI runs these scripts directly; it does not supply them. Local development uses
+the same scripts with no extra setup.
 
-```julia
-import BenchmarkTools
-import MyPackage
+### Script contract
 
-const SUITE = BenchmarkTools.BenchmarkGroup()
-SUITE["parse"] = BenchmarkTools.@benchmarkable MyPackage.parse("input")
+`run.jl` takes an optional output path as its first argument and writes a JSON
+document with this shape (the dashboard and `compare.jl` read it):
+
+```json
+{
+  "timestamp": "2026-06-30T10:00:00Z",
+  "git": { "commit": "...", "branch": "...", "dirty": false },
+  "benchmarks": {
+    "parse/julia": {
+      "time_ns": { "median": 1234.0, "minimum": 1000.0, "mean": 1300.0 },
+      "memory_bytes": 4096,
+      "allocations": 12
+    }
+  }
+}
 ```
 
-The dashboard publishes to GitHub Pages from the `gh-pages` branch. Enable Pages
-for that branch once in repository settings.
+Nested `BenchmarkGroup`s flatten to slash-joined keys (`parse/julia`), which become
+the dashboard's benchmark names.
 
 ## Inputs
 
@@ -67,9 +90,3 @@ for that branch once in repository settings.
 | `project` | `benchmark` | Path to the benchmark project. |
 | `develop-path` | `'.'` | Path to the package developed into the project. |
 | `timeout-minutes` | `50` | Job timeout. |
-
-## Suite contract
-
-`benchmarks.jl` runs under the benchmark project with the package available. It
-must define `SUITE`. Nested `BenchmarkGroup`s flatten to slash-joined keys
-(`parse/julia`), which become the dashboard's benchmark names.

@@ -8,7 +8,7 @@ on:
         type: string
         default: '1'
       project:
-        description: Path to the benchmark project (holds Project.toml and benchmarks.jl)
+        description: Path to the benchmark project (holds Project.toml, benchmarks.jl, run.jl, compare.jl)
         type: string
         default: benchmark
       develop-path:
@@ -38,7 +38,7 @@ jobs:
         id: action
         run: echo "ref=${GITHUB_WORKFLOW_REF##*@}" >> "$GITHUB_OUTPUT"
 
-      - name: Check out benchmark scripts
+      - name: Check out benchmark dashboard
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: MichaelHatherly/julia-benchmark-action
@@ -65,9 +65,8 @@ jobs:
         id: benchmark
         run: |
           mkdir -p benchmark-output
-          julia --project=${{ inputs.project }} .bench-action/scripts/run.jl \
-            ${{ inputs.project }}/benchmarks.jl \
-            benchmark-output/results.json
+          julia --project=${{ inputs.project }} \
+            ${{ inputs.project }}/run.jl benchmark-output/results.json
 
       - name: Benchmark baseline on same runner (PRs)
         if: github.event_name == 'pull_request'
@@ -78,10 +77,9 @@ jobs:
         run: |
           HEAD_SHA=$(git rev-parse HEAD)
           git checkout -f --detach "$BASE_SHA"
-          if [ -f "$PROJECT/benchmarks.jl" ]; then
+          if [ -f "$PROJECT/run.jl" ]; then
             julia --project="$PROJECT" -e "using Pkg; Pkg.develop(path = \"$DEVELOP_PATH\"); Pkg.instantiate()"
-            julia --project="$PROJECT" .bench-action/scripts/run.jl \
-              "$PROJECT/benchmarks.jl" benchmark-output/baseline.json
+            julia --project="$PROJECT" "$PROJECT/run.jl" benchmark-output/baseline.json
           else
             echo "Base commit has no benchmark suite; skipping baseline comparison."
           fi
@@ -91,13 +89,15 @@ jobs:
       - name: Compare results (PRs)
         if: github.event_name == 'pull_request'
         id: compare
+        env:
+          PROJECT: ${{ inputs.project }}
         run: |
           if [ ! -f benchmark-output/baseline.json ]; then
             echo "No baseline; skipping comparison."
             exit 0
           fi
-          julia --project=${{ inputs.project }} -e '
-            include(".bench-action/scripts/compare.jl")
+          julia --project="$PROJECT" -e '
+            include(ENV["PROJECT"] * "/compare.jl")
             compare_and_report(
               "benchmark-output/baseline.json",
               "benchmark-output/results.json",
@@ -185,7 +185,7 @@ jobs:
           # Save files before switching branches
           cp -r "$PROJECT" /tmp/bench-project
           cp benchmark-output/results.json /tmp/results.json
-          cp .bench-action/scripts/index.html /tmp/index.html
+          cp .bench-action/assets/index.html /tmp/index.html
 
           # Checkout gh-pages, creating it as an orphan branch on first run
           git fetch origin gh-pages || true
@@ -199,7 +199,7 @@ jobs:
           # Create benchmarks directory structure
           mkdir -p benchmarks/results
 
-          # Copy visualization and write dashboard config
+          # Copy dashboard and write its config
           cp /tmp/index.html benchmarks/
           printf '{"repo": "%s", "title": "%s Benchmarks"}\n' \
             "$GITHUB_REPOSITORY" "$REPO_NAME" > benchmarks/config.json
